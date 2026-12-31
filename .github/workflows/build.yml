@@ -1,9 +1,6 @@
 name: Build Year by Year
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/build.yml']
 
 permissions:
   contents: read
@@ -37,61 +34,3 @@ jobs:
             dist/Year-by-Year-macOS-Universal.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
-
-  publish:
-    needs: mac
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == 'a455c228df61e19f8290772ca2868df0b9aabf91' && github.repository_id == '1519170207'
-    runs-on: ubuntu-latest
-    timeout-minutes: 6
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: public-app
-          path: files
-      - name: Verify public files and publish v1.4.0
-        working-directory: files
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          app=Year-by-Year-macOS-Universal.zip
-          page=Year-by-Year.html
-          test "$(find . -type f | wc -l)" = 3
-          sha256sum -c SHA256SUMS.txt
-          echo "8553f1f3f43cce4537bf9f0c767efb45282ebbdc42271245a82ce455dc0e2489  $page" | sha256sum -c -
-          unzip -tq "$app"
-          python3 - <<'PY'
-          from pathlib import Path
-          from zipfile import ZipFile
-          with ZipFile('Year-by-Year-macOS-Universal.zip') as z:
-              assert len(z.namelist())==15
-              assert z.read('岁余.app/Contents/Resources/web/index.html')==Path('Year-by-Year.html').read_bytes()
-              assert all(i.startswith('岁余.app/Contents/') for i in z.namelist())
-          PY
-          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          cat > "$RUNNER_TEMP/notes.md" <<NOTES
-          **记录日常，岁岁有余。**
-
-          - [下载 Mac 应用](https://github.com/$GH_REPO/releases/download/v1.4.0/$app)　解压后将「岁余.app」放入应用程序。支持 macOS 13 及以上、Apple 芯片和 Intel。采用临时签名，未经 Apple 公证。如系统拦截，可使用离线网页或从源码构建。
-          - [下载离线网页](https://github.com/$GH_REPO/releases/download/v1.4.0/$page)　保存到固定位置，使用新版 Chrome 或 Edge 打开。
-          - [校验文件](https://github.com/$GH_REPO/releases/download/v1.4.0/SHA256SUMS.txt)
-
-          ### 本次更新
-
-          - 新增银行卡流水导入，在「账单核对」中检查重复付款、还款与退款。相似但无法确定的交易单独列出。
-          - 打开即进入月度分析。新增四套主题与配色联动的双 Y 标志。
-          - 智能分析保留历史月份，账单覆盖范围不同会注明原因并暂停整月环比。
-          - 本地分析离线可用。Mac 可选 Codex 或 OpenAI API，确认后才发送预览的分类汇总与复盘指令。
-
-          ### 从旧版升级
-
-          新版使用独立的空账本。请先在 v1.0 导出完整 JSON，保留旧版，再到新版「设置」合并备份。网页与 Mac 不会自动同步。请勿公开账单、备份、截图或密钥。
-          NOTES
-          gh release create v1.4.0 "$app" "$page" SHA256SUMS.txt --target "$GITHUB_SHA" --latest --title '岁余 · Year by Year v1.4.0' --notes-file "$RUNNER_TEMP/notes.md"
-          gh release download v1.4.0 --dir "$RUNNER_TEMP/check"
-          for f in "$page" "$app" SHA256SUMS.txt; do cmp "$f" "$RUNNER_TEMP/check/$f"; done
-          gh release view v1.4.0 --json url,isDraft,isPrerelease
-          cat SHA256SUMS.txt
