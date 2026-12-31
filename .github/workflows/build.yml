@@ -1,16 +1,12 @@
 name: Check and build
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/build.yml']
 
 permissions:
   contents: read
 
 jobs:
   web:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -39,7 +35,6 @@ jobs:
             dist/Yulin-Finance-Open-Source.zip
           if-no-files-found: error
   mac:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -85,70 +80,3 @@ jobs:
           name: mac-local-build
           path: dist/Yulin-Finance-macOS-arm64.zip
           if-no-files-found: error
-
-  publish:
-    name: Publish and verify v1.0.0
-    if: github.event_name == 'push' && github.repository == 'WilliamsYang-yyl/yulin-finance' && github.ref == 'refs/heads/main' && github.event.before == 'a040802635d19e79e3d378dc794ce95ec3cc693b'
-    runs-on: ubuntu-latest
-    timeout-minutes: 7
-    permissions:
-      actions: read
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          fetch-depth: 3
-      - name: Verify release code against the tested source
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git diff --name-only 19f6b039b2825e3f9819b058828d3924f0814be7 HEAD)" = ".github/workflows/build.yml"
-          python3 -B scripts/release.py --check
-      - uses: actions/download-artifact@v4
-        with:
-          name: offline-and-source
-          path: assets
-          github-token: ${{ github.token }}
-          run-id: 52928245721
-      - uses: actions/download-artifact@v4
-        with:
-          name: mac-local-build
-          path: assets
-          github-token: ${{ github.token }}
-          run-id: 52928245721
-      - name: Verify, release and download both files for comparison
-        working-directory: assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          page=Yulin-Finance-Open.html
-          app=Yulin-Finance-macOS-arm64.zip
-          echo "043c8a048a90dfa35b6c4618342a38329d1644d8379dec15a2a8c81f18465c0e  $page" | sha256sum -c -
-          echo "23c5a01dd22c20c5ff014546d99fcb2deedba71c5503e51f3827d1846ffa229d  $app" | sha256sum -c -
-          unzip -tq "$app"
-          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          ## 下载与使用
-
-          - **Windows、Mac、Linux**　下载 [离线单文件版](https://github.com/WilliamsYang-yyl/yulin-finance/releases/download/v1.0.0/Yulin-Finance-Open.html)，保存到电脑，用新版 Chrome 或 Edge 打开。
-          - **Apple 芯片 Mac**　下载 [macOS 应用](https://github.com/WilliamsYang-yyl/yulin-finance/releases/download/v1.0.0/Yulin-Finance-macOS-arm64.zip)，解压后打开。需要 macOS 13 或更高版本。该构建使用临时签名，未经 Apple 公证。若系统阻止运行，请使用离线版或按仓库说明从源码构建。
-
-          ## 第一次记账
-
-          打开空账本，拖入已解压的微信 XLSX / CSV 或支付宝 CSV。程序会在本机去重、核对退款、自动分类。在「待分类」批量确认商户，在「智能分析」查看支出变化来自付款次数还是单次金额。
-
-          默认分析无需联网或 API 密钥。Mac 版可选的 Codex 解读需兼容的客户端并登录，确认后会向 OpenAI 发送预览的分类汇总并消耗用量。两种版本独立保存，换设备前请导出完整 JSON 备份。请勿公开真实账单、备份或截图。
-
-          ## SHA-256
-
-          NOTES
-          sha256sum "$page" "$app" | sed 's/^/    /' >> "$RUNNER_TEMP/notes.md"
-          gh release create v1.0.0 "$page" "$app" --target "$GITHUB_SHA" --title 'Yulin 账单 v1.0.0 · 首个开源版' --notes-file "$RUNNER_TEMP/notes.md"
-          gh release view v1.0.0 --json url,assets,isDraft,isPrerelease
-          gh release download v1.0.0 --dir "$RUNNER_TEMP/verified"
-          cmp "$page" "$RUNNER_TEMP/verified/$page"
-          cmp "$app" "$RUNNER_TEMP/verified/$app"
-          echo "Verified release assets"
-          sha256sum "$page" "$app"
