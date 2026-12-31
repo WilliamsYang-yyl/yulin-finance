@@ -1,0 +1,53 @@
+name: Check and build
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check distribution, test bridge and build offline page
+        run: |
+          python3 -B scripts/release.py
+          python3 -B tests/test_bridge.py -v
+          python3 -B scripts/build_web.py
+      - name: Test both web editions with synthetic bills
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+          python3 -B tests/test_web.py
+          python3 -B tests/test_web.py dist/Yulin-Finance-Open.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-and-source
+          path: |
+            dist/Yulin-Finance-Open.html
+            dist/Yulin-Finance-Open-Source.zip
+          if-no-files-found: error
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile for runner architecture and test SQLite
+        run: |
+          python3 -B scripts/release.py --check
+          bash macOS/build.sh
+          /usr/bin/ditto -c -k --norsrc --keepParent "dist/Yulin Finance.app" "dist/Yulin-Finance-mac-$(uname -m).zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-local-build
+          path: dist/Yulin-Finance-mac-*.zip
+          if-no-files-found: error
