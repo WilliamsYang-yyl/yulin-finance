@@ -5,28 +5,23 @@ on:
     branches: [main]
     paths: ['.github/workflows/build.yml']
 
-env:
-  SOURCE_COMMIT: '19f6b039b2825e3f9819b058828d3924f0814be7'
-
 permissions:
   contents: read
 
 jobs:
   web:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 19f6b039b2825e3f9819b058828d3924f0814be7
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Check distribution, test bridge and build offline page
         run: |
-          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
-          test "$(git rev-parse HEAD^{tree})" = a5bd83437b7b8afda1561e17dc9d750a284a9e4a
           python3 -B scripts/release.py
           python3 -B tests/test_bridge.py -v
           python3 -B scripts/build_web.py
@@ -44,17 +39,15 @@ jobs:
             dist/Yulin-Finance-Open-Source.zip
           if-no-files-found: error
   mac:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 19f6b039b2825e3f9819b058828d3924f0814be7
       - name: Compile for runner architecture and test SQLite
         run: |
-          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
-          test "$(git rev-parse HEAD^{tree})" = a5bd83437b7b8afda1561e17dc9d750a284a9e4a
           python3 -B scripts/release.py --check
           bash macOS/build.sh
           test "$(uname -m)" = arm64
@@ -95,21 +88,35 @@ jobs:
 
   publish:
     name: Publish and verify v1.0.0
-    needs: [web, mac]
-    if: github.event_name == 'push' && github.repository == 'WilliamsYang-yyl/yulin-finance' && github.ref == 'refs/heads/main' && github.event.before == '19f6b039b2825e3f9819b058828d3924f0814be7'
+    if: github.event_name == 'push' && github.repository == 'WilliamsYang-yyl/yulin-finance' && github.ref == 'refs/heads/main' && github.event.before == 'a040802635d19e79e3d378dc794ce95ec3cc693b'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     permissions:
+      actions: read
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Verify release code against the tested source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git diff --name-only 19f6b039b2825e3f9819b058828d3924f0814be7 HEAD)" = ".github/workflows/build.yml"
+          python3 -B scripts/release.py --check
       - uses: actions/download-artifact@v4
         with:
           name: offline-and-source
           path: assets
+          github-token: ${{ github.token }}
+          run-id: 52928245721
       - uses: actions/download-artifact@v4
         with:
           name: mac-local-build
           path: assets
+          github-token: ${{ github.token }}
+          run-id: 52928245721
       - name: Verify, release and download both files for comparison
         working-directory: assets
         env:
@@ -120,6 +127,7 @@ jobs:
           page=Yulin-Finance-Open.html
           app=Yulin-Finance-macOS-arm64.zip
           echo "043c8a048a90dfa35b6c4618342a38329d1644d8379dec15a2a8c81f18465c0e  $page" | sha256sum -c -
+          echo "23c5a01dd22c20c5ff014546d99fcb2deedba71c5503e51f3827d1846ffa229d  $app" | sha256sum -c -
           unzip -tq "$app"
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
           ## 下载与使用
@@ -137,7 +145,7 @@ jobs:
 
           NOTES
           sha256sum "$page" "$app" | sed 's/^/    /' >> "$RUNNER_TEMP/notes.md"
-          gh release create v1.0.0 "$page" "$app" --target "$SOURCE_COMMIT" --title 'Yulin 账单 v1.0.0 · 首个开源版' --notes-file "$RUNNER_TEMP/notes.md"
+          gh release create v1.0.0 "$page" "$app" --target "$GITHUB_SHA" --title 'Yulin 账单 v1.0.0 · 首个开源版' --notes-file "$RUNNER_TEMP/notes.md"
           gh release view v1.0.0 --json url,assets,isDraft,isPrerelease
           gh release download v1.0.0 --dir "$RUNNER_TEMP/verified"
           cmp "$page" "$RUNNER_TEMP/verified/$page"
