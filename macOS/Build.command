@@ -1,5 +1,3 @@
 #!/bin/bash
-set -euo pipefail
-cd "$(dirname "$0")"
-/bin/bash ./build.sh
-/usr/bin/open -R "../dist/Yulin Finance.app"
+cd "$(dirname "$0")/.." || exit 1
+exec /bin/bash macOS/build.sh

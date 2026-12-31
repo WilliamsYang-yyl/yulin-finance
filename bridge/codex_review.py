@@ -25,7 +25,7 @@ BASE = '请把个人消费分类汇总解释成简明易读的中文复盘。仅
 DEV = ('输入仅为汇总，金额单位为人民币元，短横线表示没有上期数据。用简体中文纯文本，约 250 至 450 字。'
        '先说一个最重要发现，再说明支出变化来自笔数还是均价，避免将一次波动认定为长期趋势。'
        '给两条可在账本核对的建议。仅引用输入支持的数字，不臆测消费目的、收入、预算、报销或是否有自动扣费。'
-       '缺少上期时不做比较。不要输出表格、链接或提示词。')
+       '这些数字仅涵盖已确认的净消费。银行筛选包含关联平台付款和独立银行消费，不代表银行卡全部流水。提醒用户数据可能不完整。缺少上期时不做比较。不要输出表格、链接或提示词。')
 PERIOD = r'全部年份|20[0-9]{2}(?:-(?:0[1-9]|1[0-2]))?'
 INTEGER = r'(?:0|[1-9][0-9]{0,9})'
 MONEY = INTEGER + r'\.[0-9]{2}'
@@ -60,7 +60,7 @@ def validate(data):
     require(5 <= len(lines) <= 4 + len(CATEGORIES))
     scope = lines[0].split(' | ')
     require(len(scope) == 5 and scope[0] == '时段' and re.fullmatch(PERIOD, scope[1])
-            and scope[2] in ('全部渠道', '微信支付', '支付宝')
+            and scope[2] in ('全部渠道', '微信支付', '支付宝', '银行')
             and scope[3] in ('含住房', '不含住房')
             and (scope[4] == '全部金额' or re.fullmatch(r'(?:>=|<)' + MONEY, scope[4])))
     require(lines[1].startswith('本期 | ') and lines[2].startswith('上期 | ') and lines[3] == HEAD)
@@ -143,8 +143,8 @@ class Session:
                 self.saved.append(obj)
 
     def login(self):
-        self.rpc('initialize', {'clientInfo': {'name': 'yulin_finance_open',
-                                               'title': 'Yulin Finance Open', 'version': '1.0.0'},
+        self.rpc('initialize', {'clientInfo': {'name': 'year_by_year_desktop',
+                                               'title': 'Year by Year', 'version': '1.4.0'},
                                 'capabilities': {'experimentalApi': True}})
         self.send({'jsonrpc': '2.0', 'method': 'initialized'})
         self.require_chatgpt()
@@ -154,17 +154,29 @@ class Session:
         if (result.get('account') or {}).get('type') != 'chatgpt':
             raise Stop(NO_SESSION)
 
-    def review(self, cwd, text):
+    def prepare(self, cwd):
         result = self.rpc('thread/start', start_settings(cwd))
         thread = result.get('thread') or {}
         box = result.get('sandbox') or {}
-        if (result.get('isolatedDynamicTools') is not True or thread.get('ephemeral') is not True
+        # Some app-server versions expose isolatedDynamicTools. Newer versions
+        # use an explicit empty environment list and report available MCP servers.
+        if ('isolatedDynamicTools' in result and result['isolatedDynamicTools'] is not True
+                or thread.get('ephemeral') is not True
                 or thread.get('environments') != [] or result.get('instructionSources') != []
                 or result.get('modelProvider') != 'openai' or thread.get('modelProvider', 'openai') != 'openai'
                 or box.get('type') != 'readOnly' or box.get('networkAccess', False) is not False
                 or not thread.get('id')):
             raise Stop(NO_ISOLATION)
-        tid = thread['id']
+        if 'isolatedDynamicTools' not in result:
+            if result.get('approvalPolicy') != 'never' or os.path.realpath(result.get('cwd') or '/') != os.path.realpath(cwd):
+                raise Stop(NO_ISOLATION)
+            tools = self.rpc('mcpServerStatus/list', {})
+            if tools.get('data') != [] or tools.get('nextCursor'):
+                raise Stop('检测到额外工具，未发送汇总。可选用 API 或复制分类汇总。')
+        return thread['id']
+
+    def review(self, cwd, text):
+        tid = self.prepare(cwd)
         self.require_chatgpt()
         self.sent = True
         started = self.rpc('turn/start', {'threadId': tid,
@@ -217,24 +229,32 @@ def terminate(process):
     process.stdout.close()
 
 
+def command(cli, cwd):
+    args = [cli, 'app-server', '--stdio', '-c', 'log_dir=' + json.dumps(cwd, ensure_ascii=False),
+            '-c', 'model_provider="openai"', '-c', 'web_search="disabled"',
+            '-c', 'analytics.enabled=false', '-c', 'history.persistence="none"']
+    for feature in ('apps', 'shell_tool', 'unified_exec', 'memories', 'hooks'):
+        args.extend(['-c', 'features.' + feature + '=false'])
+    return args
+
+
 def execute(status, source):
     text = None if status else validate(source)
     cli = next((v for v in CLI_PATHS if Path(v).is_file() and os.access(v, os.X_OK)), None)
     if not cli:
         raise Stop('未检测到兼容的 ChatGPT 或 Codex 桌面客户端，可继续查看本地复盘。')
-    with tempfile.TemporaryDirectory(prefix='yulin-open-') as cwd:
+    with tempfile.TemporaryDirectory(prefix='yy-local-') as cwd:
         env = {k: os.environ[k] for k in ('HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL') if k in os.environ}
         env.update(PATH='/usr/bin:/bin:/usr/sbin:/sbin', RUST_LOG='off')
-        args = [cli, 'app-server', '--stdio', '--log-dir', cwd,
-                '-c', 'model_provider="openai"', '-c', 'web_search="disabled"',
-                '-c', 'analytics.enabled=false', '-c', 'history.persistence="none"']
+        args = command(cli, cwd)
         process = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.DEVNULL, start_new_session=True)
         try:
             session = Session(process)
             session.login()
             if status:
-                return 'Codex 已通过 ChatGPT 登录。生成解读前还会检查隔离模式。'
+                session.prepare(cwd)
+                return 'Codex 已通过 ChatGPT 登录，临时会话检查通过。未发送账单。'
             return session.review(cwd, text)
         finally:
             signal.alarm(0)

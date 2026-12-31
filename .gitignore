@@ -1,4 +1,4 @@
-# New files are private until reviewed. Only these public paths can be added by default.
+# Only maintained public sources belong in version control.
 *
 !/.github/
 !/.github/workflows/
@@ -7,6 +7,7 @@
 !/scripts/
 !/tests/
 !/web/
+!/web/assets/
 !/.github/workflows/build.yml
 !/.gitignore
 !/LICENSE
@@ -14,46 +15,49 @@
 !/THIRD_PARTY_NOTICES.md
 !/bridge/codex_review.py
 !/bridge/verify_ledger.py
-!/bridge/yulin_ledger.py
+!/bridge/yy_ledger.py
 !/macOS/Build.command
 !/macOS/Info.plist
-!/macOS/LedgerStore.swift
-!/macOS/LocalBridge.swift
-!/macOS/MakeIcon.swift
-!/macOS/SelfTest.swift
+!/macOS/YY-A.png
+!/macOS/YY-B.png
+!/macOS/YY-C.png
+!/macOS/YY-D.png
+!/macOS/YY.icns
+!/macOS/YY.svg
 !/macOS/build.sh
-!/macOS/main.swift
+!/macOS/kit.h
+!/macOS/ledger.h
+!/macOS/main.m
 !/scripts/build_web.py
 !/scripts/release.py
-!/tests/test_bridge.py
 !/tests/test_web.py
 !/web/app.js
-!/web/core.js
+!/web/assets/mountain.jpg
+!/web/assets/type-1.ttf
+!/web/assets/type-2.ttf
+!/web/assets/type-3.ttf
+!/web/assets/type-4.ttf
+!/web/assets/type-5.ttf
 !/web/echarts.min.js
-!/web/icon.svg
-!/web/index.html
 !/web/styles.css
+!/web/template.html
 
-# Private by default, even if the rules above are expanded later.
+# No local builds, ledgers or credentials.
 *.sqlite*
 *.db*
 *.csv
 *.xlsx
-*.xls
 *.json*
-*.zip
-*.dmg
-*.app/
 *.log
-*.pem
-*.key
-*.p12
+*.dmg
+*.zip
+*.app/
 .env*
+*.pem
+*.p12
+*.key
 *.bak
 Backups/
-dist/
-build/
-data/
-.DS_Store
 __pycache__/
-
+.DS_Store
+dist/

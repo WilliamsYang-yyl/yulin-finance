@@ -37,7 +37,7 @@ def verify():
           and re.fullmatch(r'20[0-9]{2}-(0[1-9]|1[0-2])', data['month'])
           and all(integer(data[k]) for k in ('revision', 'count', 'net')),
           '请选择一个月份并等待账本保存后再核验。')
-    server = Path(__file__).resolve().with_name('yulin_ledger.py')
+    server = Path(__file__).resolve().with_name('yy_ledger.py')
     check(server.is_file() and not server.is_symlink(), '应用缺少本地核验组件，请重新安装完整版本。')
     process = subprocess.Popen([sys.executable, '-I', '-B', '-X', 'utf8', str(server)],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -65,12 +65,12 @@ def verify():
         if reply.get('isError') is not False:
             text = reply.get('content', [{}])[0].get('text', '')
             if text.startswith('No ledger file'):
-                raise VerifyError('未找到开源版账本，请确认已在当前用户下保存。')
+                raise VerifyError('未找到岁余账本，请确认已在当前用户下保存。')
             if text.startswith('This ledger has no committed'):
                 raise VerifyError('账本尚未完成首次保存，请稍后重试。')
             if text.startswith('No transactions for'):
-                raise VerifyError('开源版账本在该月没有流水，暂时无法核验。')
-            raise VerifyError('无法读取开源版账本，请检查本地保存状态。')
+                raise VerifyError('岁余账本在该月没有流水，暂时无法核验。')
+            raise VerifyError('无法读取岁余账本，请检查本地保存状态。')
         result = reply['structuredContent']
         check(result.get('origin') == 'app', '数据来源不符，未使用其他账本。')
         check(integer(result.get('revision')) and result['revision'] == data['revision'],
@@ -79,8 +79,8 @@ def verify():
 
     try:
         init = rpc('initialize', {'protocolVersion': PROTOCOL, 'capabilities': {},
-                                  'clientInfo': {'name': 'yulin-local-verify', 'version': '1.0.0'}})
-        check(init['protocolVersion'] == PROTOCOL and init['serverInfo']['name'] == 'yulin-readonly')
+                                  'clientInfo': {'name': 'yy-local-verify', 'version': '1.4.0'}})
+        check(init['protocolVersion'] == PROTOCOL and init['serverInfo']['name'] == 'yy-readonly')
         rpc('notifications/initialized', {}, True)
         available = {t['name']: t['annotations'] for t in rpc('tools/list', {})['tools']}
         check(all(available[name].get('readOnlyHint') is True
@@ -93,7 +93,7 @@ def verify():
         count, net = month['net']['n'], month['net']['cents']
         check(integer(count) and integer(net) and records >= month['records'] >= count)
         check((count, net) == (data['count'], data['net']),
-              '本月笔数或净消费与开源版账本不一致，请核对分类及保存状态。')
+              '本月笔数或净消费与岁余账本不一致，请核对分类及保存状态。')
         return dict(ok=True, revision=status['revision'], count=count, net=net, records=records)
     finally:
         if process.poll() is None:

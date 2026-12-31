@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Optional stdio MCP service for the open edition. Fixed database, aggregate queries only."""
+"""Optional stdio MCP service for the desktop edition. Fixed database, aggregate queries only."""
 from contextlib import closing
 from datetime import datetime
 import json
@@ -8,9 +8,9 @@ import re
 import sqlite3
 import sys
 
-DB = Path.home() / 'Library/Application Support/YulinFinanceOpen/ledger.sqlite'
+DB = Path.home() / 'Library/Application Support/YearByYearOpen/ledger.sqlite'
 CATEGORIES = '待分类 住房相关 餐饮 咖啡茶饮 打车 公共交通与用车 旅行住宿 超市便利 购物 数字消费 游戏娱乐 休闲运动 医疗健康 通信缴费 学习求职 生活服务 工作垫付 其他已确认'.split()
-SOURCES = {'wechat', 'alipay'}
+SOURCES = {'wechat', 'alipay', 'bank'}
 MONTH = {'type': 'string', 'pattern': r'^20[0-9]{2}-(0[1-9]|1[0-2])$'}
 VERSIONS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 
@@ -108,7 +108,8 @@ def report(name, args):
         periods = {'05-12': range(5, 12), '12-18': range(12, 18),
                    '18-22': range(18, 22), '22-05': (22, 23, 0, 1, 2, 3, 4)}
         out.update(category=args['category'], total=metrics(v), sources=group(v, 1),
-                   periods={k: metrics([r for r in v if int(r[0][11:13]) in hours]) for k, hours in periods.items()},
+                   unknown_time=metrics([r for r in v if r[1] == 'bank']),
+                   periods={k: metrics([r for r in v if r[1] != 'bank' and int(r[0][11:13]) in hours]) for k, hours in periods.items()},
                    weekend=metrics([r for r in v if datetime.fromisoformat(r[0][:10]).weekday() >= 5]))
     return out
 
@@ -126,7 +127,7 @@ def handle(q):
         version = params.get('protocolVersion')
         response['result'] = dict(protocolVersion=version if version in VERSIONS else VERSIONS[0],
                                   capabilities={'tools': {'listChanged': False}},
-                                  serverInfo={'name': 'yulin-readonly', 'version': '1.0.0'})
+                                  serverInfo={'name': 'yy-readonly', 'version': '1.4.0'})
     elif method == 'ping':
         response['result'] = {}
     elif method == 'tools/list':

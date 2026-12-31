@@ -1,106 +1,68 @@
-#!/usr/bin/env python3
-"""Build a deterministic, enumerated source distribution. No repository history or local files."""
-import argparse
+"""Build the public ZIP using a strict list of reviewed, reproducible inputs."""
+import hashlib
+import os
 from pathlib import Path
+import plistlib
 import re
-import subprocess
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+import stat
+import zipfile
+from build_web import ROOT, render
 
-ROOT = Path(__file__).resolve().parents[1]
-FILES = """
-.github/workflows/build.yml
-.gitignore
-LICENSE
-README.md
-THIRD_PARTY_NOTICES.md
-bridge/codex_review.py
-bridge/verify_ledger.py
-bridge/yulin_ledger.py
-macOS/Build.command
-macOS/Info.plist
-macOS/LedgerStore.swift
-macOS/LocalBridge.swift
-macOS/MakeIcon.swift
-macOS/SelfTest.swift
-macOS/build.sh
-macOS/main.swift
-scripts/build_web.py
-scripts/release.py
-tests/test_bridge.py
-tests/test_web.py
-web/app.js
-web/core.js
-web/echarts.min.js
-web/icon.svg
-web/index.html
-web/styles.css
-""".split()
-EXECUTABLES = {'macOS/Build.command', 'macOS/build.sh'}
-CHECKS = {
-    "secret": rb"(?i)(?:sk-(?:proj-)?[a-z0-9_-]{25,}|gh[pousr]_[a-z0-9]{24,}|github_pat_[a-z0-9_]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)",
-    "private path": rb"/(?:Users|home)/[A-Za-z0-9_.-]+/|libfile_[a-z0-9_]+",
-    "embedded ledger": rb'["\x27]adds["\x27]\s*:\s*\[\s*\[\s*\d{8,}|SQLite format 3\x00',
-    "embedded image or archive": rb'(?i)base64,[0-9a-z+/]{100,}',
-    "transaction key": rb'["\x27][01a][a-z0-9]{13}["\x27]',
-}
-
-
-def require(condition, reason):
+def require(condition, msg):
     if not condition:
-        raise SystemExit(reason)
+        raise SystemExit(msg)
 
+def check(name, data):
+    for marker in [b'SQLite format 3\x00', b'/Users/', b'/home/runner/', b'/workspace/',
+                   b'libfile_', b'TEST-PAY',
+                   '虚构测试咖啡馆'.encode(), '私人包'.encode(), b'PRIVATE_SALT=']:
+        require(marker not in data, 'Unexpected local content: '+name)
+    require(not re.search(rb'\b(?:sk-(?:proj-)?|ghp_|github_pat_)[a-zA-Z0-9_-]{24,}',data), 'Credential-like text: '+name)
+    require(not re.search(rb'["\x27]adds["\x27]\s*:\s*\[\s*\[',data), 'Embedded ledger: '+name)
 
-def collect():
-    contents = {}
-    for name in FILES:
-        path = ROOT / name
-        require(path.is_file() and path.resolve() == path and path.stat().st_nlink == 1,
-                f"Missing file, link, or unexpected path for {name}")
-        data = path.read_bytes()
-        data.decode("utf-8")
-        require(b"\0" not in data, f"Binary data in {name}")
-        for kind, pattern in CHECKS.items():
-            require(not re.search(pattern, data), f"Review {kind} in {name}")
-        contents[name] = data
-    js = contents["web/app.js"]
-    require(b"db={adds:[],changes:{},rules:[]," in js, "Verify empty initial state")
-    require(js.count(b"localStorage.getItem(") == 1 and b"localStorage.getItem(cache)" in js
-            and b"cache='yulin-open-v1'" in js, "Verify local storage isolation")
-    require(b"connect-src 'none'" in contents["web/index.html"], "Verify web network policy")
-    require(not re.search(rb'\b(?:fetch|XMLHttpRequest|WebSocket|sendBeacon)\s*\(',
-                          js + contents["web/core.js"]), "Review web requests")
-    if (ROOT / ".git").exists():
-        listing = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT)
-        names = {item.decode() for item in listing.split(b"\0") if item}
-        require(names == set(FILES), "Review Git tracked files against the distribution list")
-    return contents
+def package():
+    out=ROOT/'dist'
+    page=out/'Year-by-Year.html'
+    html=render()
+    require(not page.is_symlink() and page.read_bytes()==html, 'Build the offline page first')
+    require(b'limit:100000,adds:[],rules:[],changes:{},refundLinks:{}' in html and
+            b'origins:{},list:[]' in html and b'ledger(null,' not in html, 'Expected an empty ledger')
+    root=out/'岁余.app'/'Contents'
+    app=root.parent
+    require(not app.is_symlink() and not any(p.is_symlink() for p in app.rglob('*')), 'Unexpected link')
+    expected={'Info.plist':ROOT/'macOS/Info.plist','Resources/web/index.html':page}
+    for name in ['LICENSE','THIRD_PARTY_NOTICES.md']:
+        expected['Resources/'+name]=ROOT/name
+    for name in ['YY.icns','YY.svg','YY-A.png','YY-B.png','YY-C.png','YY-D.png']:
+        expected['Resources/'+name]=ROOT/'macOS'/name
+    for name in ['codex_review.py','yy_ledger.py','verify_ledger.py']:
+        expected['Resources/'+name]=ROOT/'bridge'/name
+    for key,source in expected.items():
+        require(not source.is_symlink() and (root/key).read_bytes()==source.read_bytes(),'Bundle differs from source: '+key)
+    names=set(expected)|{'MacOS/YearByYear','_CodeSignature/CodeResources'}
+    require({p.relative_to(app).as_posix() for p in app.rglob('*') if p.is_file()}==
+            {'Contents/'+key for key in names}, 'Unexpected or missing bundle files')
+    meta=plistlib.loads((root/'Info.plist').read_bytes())
+    require(meta['CFBundleIdentifier']=='app.yearbyyear.open' and meta['CFBundleShortVersionString']=='1.4.0','Unexpected app identity')
+    exe=root/'MacOS/YearByYear'
+    require(os.access(exe,os.X_OK) and b'YearByYearOpen' in exe.read_bytes(), 'Wrong executable or profile')
+    target=out/'Year-by-Year-macOS-Universal.zip'
+    with zipfile.ZipFile(target,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+        for key in sorted(names):
+            data=(root/key).read_bytes()
+            check(key,data)
+            zi=zipfile.ZipInfo('岁余.app/Contents/'+key)
+            zi.create_system=3
+            zi.external_attr=(stat.S_IFREG|(0o755 if key=='MacOS/YearByYear' else 0o644))<<16
+            z.writestr(zi,data,compress_type=zipfile.ZIP_DEFLATED,compresslevel=9)
+    with zipfile.ZipFile(target) as z:
+        require(z.testzip() is None and len(z.infolist())==len(names), 'Bad archive')
+        for key in names:
+            require(z.read('岁余.app/Contents/'+key)==(root/key).read_bytes(), 'Invalid contents: '+key)
+    sums=''.join(hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name+'\n' for f in (target,page))
+    (out/'SHA256SUMS.txt').write_bytes(sums.encode())
+    print('Verified public bundle,',len(names),'files')
+    print(sums)
 
-
-def pack(contents):
-    dist = ROOT / "dist"
-    require(not dist.is_symlink(), "Invalid build directory")
-    dist.mkdir(exist_ok=True)
-    path = dist / "Yulin-Finance-Open-Source.zip"
-    require(not path.is_symlink() and not path.exists(), "Move the previous source archive first")
-    with ZipFile(path, "x") as bundle:
-        for name, data in contents.items():
-            info = ZipInfo("Yulin-Finance/" + name, (2000, 1, 1, 0, 0, 0))
-            info.create_system = 3
-            info.external_attr = (0o100755 if name in EXECUTABLES else 0o100644) << 16
-            bundle.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=9)
-    with ZipFile(path) as bundle:
-        require(bundle.testzip() is None, "Corrupt archive")
-        require(bundle.namelist() == ["Yulin-Finance/" + n for n in FILES], "Unexpected files")
-        for name, data in contents.items():
-            require(bundle.read("Yulin-Finance/" + name) == data, f"Content mismatch in {name}")
-    print(f"Built dist/{path.name}")
-
-
-if __name__ == "__main__":
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--check", action="store_true", help="inspect files without writing")
-    args = cli.parse_args()
-    files = collect()
-    print(f"{len(files)} public files checked. Always review changes before publication.")
-    if not args.check:
-        pack(files)
+if __name__=='__main__':
+    package()
